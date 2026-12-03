@@ -63,3 +63,41 @@ jobs:
         env:
           GO_VOTE_INGEST_TOKEN: ${{ secrets.GO_VOTE_INGEST_TOKEN }}
         run: uv run go-vote-publish --data-dir generated-data
+
+  # go-vote#10: the refresh once failed 26 nights in a row unnoticed. A failed
+  # scheduled or manual run on main opens (or comments on) one tracking issue;
+  # the next successful run closes it. Uses only GITHUB_TOKEN, no fleet secret.
+  alert:
+    needs: [export, publish]
+    if: always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open, update, or close the failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EXPORT_RESULT: ${{ needs.export.result }}
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="Nightly data refresh is failing"
+          open=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          if [ "$EXPORT_RESULT" = success ] && [ "$PUBLISH_RESULT" = success ]; then
+            if [ -n "$open" ]; then
+              gh issue close "$open" --comment "Recovered: $RUN_URL succeeded."
+            fi
+            exit 0
+          fi
+          body="export: $EXPORT_RESULT, publish: $PUBLISH_RESULT. Run: $RUN_URL"
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "Still failing. $body"
+          else
+            gh issue create --title "$title" --body "The GO Vote dashboard is not being refreshed. $body"
+          fi
+          echo "::error::Nightly data refresh failed ($body)"
+          exit 1
