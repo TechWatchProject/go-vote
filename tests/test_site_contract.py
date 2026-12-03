@@ -38,3 +38,16 @@ def test_frozen_report_retains_validated_baseline_counts() -> None:
     assert sum(int(str(row["ocr_completed"])) for row in combined) == 11_337
     assert sum(int(str(row["canonical_govote_positive"])) for row in combined) == 242
     assert sum(int(str(row["exact_go_vote_phrase_positive"])) for row in combined) == 0
+
+
+def test_nightly_failures_open_an_issue_instead_of_failing_silently() -> None:
+    """go-vote#10: the refresh failed 26 nights before anyone noticed."""
+    workflow = (ROOT / ".github" / "workflows" / "nightly.yml").read_text(encoding="utf-8")
+    _, alert_job = workflow.split("\n  alert:")
+    assert "needs: [export, publish]" in alert_job
+    assert "always()" in alert_job
+    assert "issues: write" in alert_job
+    assert "gh issue create" in alert_job
+    assert "gh issue close" in alert_job
+    for secret in ("KUMQUAT_READONLY_DSN", "GO_VOTE_INGEST_TOKEN"):
+        assert secret not in alert_job
