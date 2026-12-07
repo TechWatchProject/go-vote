@@ -170,6 +170,32 @@ def test_readonly_grant_verification_rejects_write_and_grant_option() -> None:
             _verify_readonly_connection(connection, require_tls=False)
 
 
+def test_readonly_grant_verification_accepts_table_select_in_allowed_schema() -> None:
+    connection = MagicMock()
+    connection.exec_driver_sql.return_value.scalars.return_value = [
+        'GRANT USAGE ON *.* TO "sentiment_readonly"@"%"',
+        'GRANT SELECT ON "kumquat".* TO "sentiment_readonly"@"%"',
+        'GRANT SELECT ON "kumquat"."sidecar_install_ids" TO "sentiment_readonly"@"%"',
+        "GRANT SELECT ON `kumquat`.`sidecar_watch_sightings` TO `sentiment_readonly`@`%`",
+    ]
+    _verify_readonly_connection(connection, require_tls=False)
+
+
+def test_readonly_grant_verification_rejects_table_grant_outside_scope_or_select() -> None:
+    for unsafe_grant in (
+        'GRANT SELECT ON "unrelated"."t" TO "sentiment_readonly"@"%"',
+        'GRANT SELECT, INSERT ON "kumquat"."sidecar_install_ids" TO "sentiment_readonly"@"%"',
+        'GRANT SELECT ON "kumquat"."t" TO "sentiment_readonly"@"%" WITH GRANT OPTION',
+    ):
+        connection = MagicMock()
+        connection.exec_driver_sql.return_value.scalars.return_value = [
+            'GRANT SELECT ON "kumquat".* TO "sentiment_readonly"@"%"',
+            unsafe_grant,
+        ]
+        with pytest.raises(ValueError, match="unexpected grant or scope"):
+            _verify_readonly_connection(connection, require_tls=False)
+
+
 def test_read_observations_pages_inside_each_yrmo() -> None:
     april_rows = [
         {
