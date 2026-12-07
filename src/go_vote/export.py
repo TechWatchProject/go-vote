@@ -279,8 +279,13 @@ def _verify_readonly_connection(
     selected_schemas = {match.group(1) for grant in grants if (match := select.fullmatch(grant)) is not None}
     if required_schema not in selected_schemas:
         raise ValueError(f"database account has no SELECT grant on {required_schema}")
+    # A table-level SELECT inside an allowed schema is still read-only; the
+    # sidecar-DDL job grants these redundantly next to the schema-wide grant.
+    table_select = re.compile(rf"^GRANT SELECT ON [`\"]?({schema_pattern})[`\"]?\.[`\"]?\w+[`\"]? TO .+$")
     if any(
-        "WITH GRANT OPTION" in grant or (not usage.fullmatch(grant) and not select.fullmatch(grant)) for grant in grants
+        "WITH GRANT OPTION" in grant
+        or not (usage.fullmatch(grant) or select.fullmatch(grant) or table_select.fullmatch(grant))
+        for grant in grants
     ):
         raise ValueError("database account has an unexpected grant or scope")
 
